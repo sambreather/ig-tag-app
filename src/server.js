@@ -15,7 +15,7 @@ const videosRouter = require('./routes/videos');
 const settingsRouter = require('./routes/settings');
 const webhookRouter = require('./routes/webhook');
 const connectRouter = require('./routes/connect');
-const { autoStopEndedAlbums, purgeExpiredDeletions, refreshExpiringTokens } = require('./services/capture');
+const { autoStartScheduledAlbums, autoStopEndedAlbums, purgeExpiredDeletions, refreshExpiringTokens } = require('./services/capture');
 const db = require('./services/db');
 
 const app = express();
@@ -90,9 +90,13 @@ app.use('/api', videosRouter);
 app.use('/api', settingsRouter);
 app.use('/api', connectRouter);
 
-// Auto-stop any captures whose end time has just passed. Capturing itself
-// happens live via the webhook, not on a timer - see services/capture.js.
+// Start any scheduled captures that are due, and auto-stop any whose end time
+// has just passed. Capturing itself happens live via the webhook, not on a
+// timer - see services/capture.js. The extra call here covers a start time
+// that passed while the server was down or being redeployed.
+autoStartScheduledAlbums();
 cron.schedule('* * * * *', () => {
+  autoStartScheduledAlbums().catch(err => console.error('Auto-start cycle error:', err));
   autoStopEndedAlbums().catch(err => console.error('Auto-stop cycle error:', err));
 });
 

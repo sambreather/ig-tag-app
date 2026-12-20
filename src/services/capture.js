@@ -60,6 +60,28 @@ async function purgeExpiredDeletions() {
   }
 }
 
+// Switches a scheduled capture on once its start time arrives - or straight to
+// "done" if its whole window has already gone by. Runs at startup and every
+// minute. Without this a scheduled capture stays "Scheduled" for good, and the
+// webhook ignores every mention, since it only saves into "capturing" ones.
+async function autoStartScheduledAlbums() {
+  try {
+    const data = db.load();
+    const now = new Date();
+    const due = data.albums.filter(a => a.status === 'scheduled' && !a.deleted && a.start && new Date(a.start) <= now);
+
+    if (due.length === 0) return; // nothing changed - don't touch the data file
+
+    for (const album of due) {
+      album.status = album.end && new Date(album.end) <= now ? 'done' : 'capturing';
+      console.log(`Scheduled capture "${album.name}" (${album.id}) is now ${album.status}.`);
+    }
+    db.save(data); // no waiting between load and save, so nothing can be overwritten
+  } catch (err) {
+    console.error('autoStartScheduledAlbums failed entirely:', err);
+  }
+}
+
 // Marks any capture whose end time has passed as "done". Runs every minute.
 async function autoStopEndedAlbums() {
   try {
@@ -131,4 +153,4 @@ async function refreshExpiringTokens() {
   }
 }
 
-module.exports = { autoStopEndedAlbums, purgeExpiredDeletions, refreshExpiringTokens };
+module.exports = { autoStartScheduledAlbums, autoStopEndedAlbums, purgeExpiredDeletions, refreshExpiringTokens };
