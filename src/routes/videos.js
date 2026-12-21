@@ -8,9 +8,10 @@ const archiver = require('archiver');
 router.get('/albums/:albumId/videos', (req, res) => {
   const data = db.load();
   const videos = data.videos.filter(v => v.albumId === req.params.albumId && !v.deleted);
-  // Each item gets a temporary (1 hour) link so the grid can show a real
-  // preview picture instead of a placeholder. Not stored - made fresh each time.
-  const withPreviews = videos.map(v => ({ ...v, previewUrl: storage.getSignedDownloadUrl(v.storageKey, 3600) }));
+  // Each item gets a temporary link so the grid can show a real preview
+  // picture instead of a placeholder. The same link is handed out for a while
+  // (see getViewUrl) so the browser doesn't download the file again each visit.
+  const withPreviews = videos.map(v => ({ ...v, previewUrl: storage.getViewUrl(v.storageKey) }));
   res.json(withPreviews);
 });
 
@@ -100,9 +101,8 @@ router.get('/videos/:videoId/download-url', (req, res) => {
   const data = db.load();
   const video = data.videos.find(v => v.id === req.params.videoId);
   if (!video) return res.status(404).json({ error: 'Video not found' });
-  const filename = req.query.download
-    ? `${video.tagger}_${video.timestamp.slice(0, 10)}.${video.type === 'video' ? 'mp4' : 'jpg'}`
-    : undefined;
+  if (!req.query.download) return res.json({ url: storage.getViewUrl(video.storageKey) });
+  const filename = `${video.tagger}_${video.timestamp.slice(0, 10)}.${video.type === 'video' ? 'mp4' : 'jpg'}`;
   res.json({ url: storage.getSignedDownloadUrl(video.storageKey, 300, filename) });
 });
 
@@ -110,16 +110,31 @@ router.get('/videos/:videoId/download-url', (req, res) => {
 // streams a .zip of whichever videos it's given.
 async function sendZip(res, album, videos) {
   const slug = (album ? album.name : '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  res.attachment(`${slug || 'capture'}.zip`);
   const archive = archiver('zip');
-  archive.pipe(res);
-  // In the real build: stream each file from B2 into the archive rather than
-  // loading everything into memory first, for large batches.
-  for (const video of videos) {
-    const url = storage.getSignedDownloadUrl(video.storageKey);
-    archive.append(await (await fetch(url)).arrayBuffer().then(Buffer.from), { name: `${video.tagger}_${video.timestamp}.${video.type === 'video' ? 'mp4' : 'jpg'}` });
+  let started = false; // nothing is sent until the first file has arrived
+  try {
+    // In the real build: stream each file from B2 into the archive rather than
+    // loading everything into memory first, for large batches.
+    for (const video of videos) {
+      const response = await fetch(storage.getSignedDownloadUrl(video.storageKey));
+      // A refusal (e.g. Backblaze's daily download cap) still has a body,
+      // which used to be zipped up as though it were the file.
+      if (!response.ok) throw new Error(`storage replied ${response.status} for ${video.id}`);
+      const file = Buffer.from(await response.arrayBuffer());
+      if (!started) {
+        res.attachment(`${slug || 'capture'}.zip`);
+        archive.pipe(res);
+        started = true;
+      }
+      archive.append(file, { name: `${video.tagger}_${video.timestamp}.${video.type === 'video' ? 'mp4' : 'jpg'}` });
+    }
+    archive.finalize();
+  } catch (err) {
+    console.error('Zip download failed:', err.message);
+    archive.abort();
+    if (!started) res.status(502).json({ error: 'Storage error' });
+    else res.destroy(); // cut the connection, so the browser reports a failure rather than saving a short zip
   }
-  archive.finalize();
 }
 
 // Download all "starred" (mark='save') videos in an album as a single .zip.
@@ -171,8 +186,8 @@ router.get('/clients/:clientId/deleted-videos', (req, res) => {
       albumStart: album ? album.start : null,
       albumEnd: album ? album.end : null,
       // Same idea as the main grid: a real preview picture instead of a
-      // placeholder, via a temporary (1 hour) link, made fresh each time.
-      previewUrl: storage.getSignedDownloadUrl(v.storageKey, 3600),
+      // placeholder, via the same reusable temporary link.
+      previewUrl: storage.getViewUrl(v.storageKey),
     };
   });
   res.json(withAlbumNames);

@@ -68,8 +68,8 @@ async function getTotalStorageBytes() {
  * Generates a temporary signed URL so a browser can fetch a file directly
  * from B2. Pass downloadFilename to make the browser save it as a file
  * under that name instead of opening/playing it inline - used for the
- * actual download buttons. Left out (as most callers do) for the preview
- * modal and thumbnails, which need the file to render inline instead.
+ * actual download buttons. Thumbnails and the
+ * preview modal use getViewUrl (below) instead, so the browser can cache them.
  */
 function getSignedDownloadUrl(key, expiresInSeconds = 300, downloadFilename) {
   const params = { Bucket: BUCKET, Key: key, Expires: expiresInSeconds };
@@ -79,7 +79,32 @@ function getSignedDownloadUrl(key, expiresInSeconds = 300, downloadFilename) {
   return s3.getSignedUrl('getObject', params);
 }
 
+// Thumbnails and previews reuse one signed link per file for a while. A link
+// made fresh on every request is a different address each time, so the browser
+// couldn't reuse what it had already loaded and downloaded it all again, which
+// eats Backblaze's daily download allowance. Each link lasts 24 hours and is
+// handed out for the first 12, so one always has at least 12 hours left. Held
+// in memory only: after a restart the links are simply made anew.
+const VIEW_LINK_SECONDS = 24 * 60 * 60;
+const viewLinks = new Map(); // key -> { url, reuseUntil }
+function getViewUrl(key) {
+  const now = Date.now();
+  let link = viewLinks.get(key);
+  if (!link || link.reuseUntil <= now) {
+    const url = s3.getSignedUrl('getObject', {
+      Bucket: BUCKET,
+      Key: key,
+      Expires: VIEW_LINK_SECONDS,
+      ResponseCacheControl: `private, max-age=${VIEW_LINK_SECONDS}`,
+    });
+    link = { url, reuseUntil: now + (VIEW_LINK_SECONDS * 1000) / 2 };
+    viewLinks.set(key, link);
+  }
+  return link.url;
+}
+
 module.exports = {
+  getViewUrl,
   uploadMedia,
   softDelete,
   restore,

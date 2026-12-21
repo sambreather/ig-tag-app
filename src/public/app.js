@@ -307,7 +307,7 @@ async function loadStorageUsage() {
   }
 }
 document.getElementById('storageUsageWarningLink').addEventListener('click', () => {
-  showAlert("Backblaze gives the first 10GB of storage free. Past that, it costs a small amount per GB stored each month (roughly $7 per TB) - there's no hard cutoff and nothing gets blocked or deleted, it just starts adding a small monthly cost based on how much is stored.");
+  showAlert("Backblaze stores the first 10GB free, then charges a small amount per GB each month (roughly $7 per TB). But if your Backblaze account has a storage cap set, anything over the cap is refused: new captures would fail to save and be lost. Check Caps & Alerts in your Backblaze account.");
 });
 
 // --- Settings (wording, custom CSS, logo) ---
@@ -1191,7 +1191,7 @@ function renderPreview() {
 // a network round trip to ask the server for a link - that wait was a big
 // part of the blank moment before a video showed. "#t=0.1" makes the
 // browser decode and show an early frame rather than sitting black.
-// If that link has gone stale (page left open for over an hour) or is
+// If that link has gone stale (page left open for many hours) or is
 // missing, it falls back to fetching a fresh one. Either way it ignores a
 // reply that arrives after you've already moved to another item.
 function loadPreviewMedia(v, el, isPhoto) {
